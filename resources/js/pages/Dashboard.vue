@@ -132,13 +132,7 @@ function handleCheckoutAll() {
             `Yakin ingin melakukan check-out sekaligus untuk ${activeLogs.length} pengunjung aktif?`,
         )
     ) {
-        activeLogs.forEach((log) => {
-            router.post(
-                `/guest-logs/${log.id}/checkout`,
-                {},
-                { preserveScroll: true },
-            );
-        });
+        router.post('/guest-logs/checkout-all', {}, { preserveScroll: true });
     }
 }
 
@@ -435,16 +429,16 @@ onUnmounted(() => {
             >
                 <div>
                     <p
-                        class="text-[11px] font-bold tracking-wider text-amber-600 uppercase"
+                        class="text-[11px] font-bold tracking-wider text-amber-700 uppercase"
                     >
                         Sedang Di Ruangan
                     </p>
                     <div class="mt-1 flex items-baseline gap-2">
-                        <h3 class="text-3xl font-extrabold text-amber-900">
+                        <h3 class="text-3xl font-extrabold text-amber-950">
                             {{ props.kpi?.active ?? 0 }}
                         </h3>
                         <span
-                            class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600"
+                            class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700"
                         >
                             <span
                                 class="h-2 w-2 animate-ping rounded-full bg-amber-500"
@@ -457,7 +451,7 @@ onUnmounted(() => {
                     </p>
                 </div>
                 <div
-                    class="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-xl text-amber-600 shadow-inner"
+                    class="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-xl text-amber-700 shadow-inner"
                 >
                     <i class="fa-solid fa-user-clock"></i>
                 </div>
@@ -540,7 +534,7 @@ onUnmounted(() => {
                 class="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
             >
                 <div
-                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-lime-100 text-lime-800"
+                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700"
                 >
                     <i class="fa-solid fa-door-open text-base"></i>
                 </div>

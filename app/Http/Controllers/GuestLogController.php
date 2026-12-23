@@ -9,8 +9,10 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class GuestLogController extends Controller
@@ -30,7 +32,9 @@ class GuestLogController extends Controller
         $initialRoom = in_array($ruang, ['referensi', 'tik']) ? $ruang : 'referensi';
 
         // Deteksi IP lokal Wi-Fi komputer agar smartphone pengunjung di jaringan yang sama bisa scan & buka form
-        $localIp = gethostbyname(gethostname());
+        $hostname = gethostname();
+        $resolvedHost = $hostname !== false ? gethostbyname($hostname) : false;
+        $localIp = is_string($resolvedHost) && filter_var($resolvedHost, FILTER_VALIDATE_IP) ? $resolvedHost : false;
         $serverPort = $request->getPort() ?: 8000;
         $localWifiBase = ($localIp && $localIp !== '127.0.0.1')
             ? "http://{$localIp}:{$serverPort}"
@@ -62,7 +66,7 @@ class GuestLogController extends Controller
             ->latest('check_in_at')
             ->take(150)
             ->get()
-            ->map(function ($log) {
+            ->map(function (GuestLog $log): array {
                 return [
                     'id' => $log->id,
                     'log_code' => $log->log_code,
@@ -73,7 +77,7 @@ class GuestLogController extends Controller
                     'phone_number' => $log->phone_number,
                     'category' => $log->category,
                     'institution_or_district' => $log->institution_or_district,
-                    'purpose' => $log->purpose?->purpose_name ?? $log->purpose_text,
+                    'purpose' => $log->purpose !== null ? $log->purpose->purpose_name : $log->purpose_text,
                     'check_in' => $log->check_in_at ? Carbon::parse($log->check_in_at)->timezone('Asia/Jakarta')->format('H:i') : null,
                     'check_in_full' => $log->check_in_at ? Carbon::parse($log->check_in_at)->timezone('Asia/Jakarta')->translatedFormat('d M Y, H:i') : null,
                     'check_out' => $log->check_out_at ? Carbon::parse($log->check_out_at)->timezone('Asia/Jakarta')->format('H:i') : null,
@@ -135,7 +139,7 @@ class GuestLogController extends Controller
             $hourlySum[$h.':00'] = $hourlyRef[$i] + $hourlyTik[$i];
         }
         arsort($hourlySum);
-        $peakHour = (! empty($hourlySum) && reset($hourlySum) > 0) ? key($hourlySum).' WIB' : '10:00 WIB';
+        $peakHour = (reset($hourlySum) > 0) ? key($hourlySum).' WIB' : '10:00 WIB';
 
         // Category breakdown
         $categories = ['Pelajar', 'Mahasiswa', 'ASN/Pegawai', 'Umum'];
@@ -150,16 +154,18 @@ class GuestLogController extends Controller
 
         // Top Purposes
         $topPurposes = GuestLog::query()
-            ->selectRaw('COALESCE(purpose_text, "Lainnya") as purpose_name, COUNT(*) as total')
+            ->selectRaw("COALESCE(purpose_text, 'Lainnya') as purpose_name, COUNT(*) as total")
             ->groupBy('purpose_name')
             ->orderByDesc('total')
             ->take(5)
             ->get()
-            ->map(function ($item) use ($totalAllTime) {
+            ->map(function (GuestLog $item) use ($totalAllTime): array {
+                $total = (int) $item->getAttribute('total');
+
                 return [
-                    'name' => (string) $item->purpose_name,
-                    'count' => (int) $item->total,
-                    'percentage' => $totalAllTime > 0 ? (int) round(($item->total / $totalAllTime) * 100) : 0,
+                    'name' => (string) $item->getAttribute('purpose_name'),
+                    'count' => $total,
+                    'percentage' => $totalAllTime > 0 ? (int) round(($total / $totalAllTime) * 100) : 0,
                 ];
             });
 
@@ -172,11 +178,13 @@ class GuestLogController extends Controller
             ->orderByDesc('total')
             ->take(5)
             ->get()
-            ->map(function ($item) use ($totalAllTime) {
+            ->map(function (GuestLog $item) use ($totalAllTime): array {
+                $total = (int) $item->getAttribute('total');
+
                 return [
                     'name' => (string) $item->institution_or_district,
-                    'count' => (int) $item->total,
-                    'percentage' => $totalAllTime > 0 ? (int) round(($item->total / $totalAllTime) * 100) : 0,
+                    'count' => $total,
+                    'percentage' => $totalAllTime > 0 ? (int) round(($total / $totalAllTime) * 100) : 0,
                 ];
             });
 
@@ -248,11 +256,17 @@ class GuestLogController extends Controller
         if (! empty($validated['room_slug'])) {
             $room = Room::where('slug', $validated['room_slug'])->first();
         } elseif (! empty($validated['room_id'])) {
-            $room = Room::find($validated['room_id']);
+            $room = Room::where('id', $validated['room_id'])->first();
         }
 
         if (! $room) {
             $room = Room::first();
+        }
+
+        if (! $room) {
+            throw ValidationException::withMessages([
+                'room_slug' => 'Ruangan tujuan belum tersedia. Hubungi petugas perpustakaan.',
+            ]);
         }
 
         // Match purpose if exists in master
@@ -284,19 +298,23 @@ class GuestLogController extends Controller
             'entry_method' => $validated['entry_method'] ?? 'qr_scan',
         ]);
 
+        $receipt = [
+            'id' => $guestLog->id,
+            'log_code' => $guestLog->log_code,
+            'name' => $guestLog->visitor_name,
+            'room_name' => $room->room_name,
+            'room_slug' => $room->slug,
+            'category' => $guestLog->category,
+            'origin' => $guestLog->institution_or_district,
+            'purpose' => $guestLog->purpose_text,
+            'check_in_time' => $now->format('H:i').' WIB',
+        ];
+
+        Inertia::flash('lastReceipt', $receipt);
+
         return back()->with([
             'success' => "Check-in berhasil untuk {$guestLog->visitor_name}!",
-            'lastReceipt' => [
-                'id' => $guestLog->id,
-                'log_code' => $guestLog->log_code,
-                'name' => $guestLog->visitor_name,
-                'room_name' => $room->room_name,
-                'room_slug' => $room->slug,
-                'category' => $guestLog->category,
-                'origin' => $guestLog->institution_or_district,
-                'purpose' => $guestLog->purpose_text,
-                'check_in_time' => $now->format('H:i').' WIB',
-            ],
+            'lastReceipt' => $receipt,
         ]);
     }
 
@@ -471,6 +489,8 @@ class GuestLogController extends Controller
                 $checkOutDisplay = $log->check_out_at ? Carbon::parse($log->check_out_at)->format('H:i').' WIB' : '<span class="badge-active">Di Ruangan</span>';
                 $checkInDisplay = $log->check_in_at ? Carbon::parse($log->check_in_at)->format('d/m/Y H:i') : '-';
 
+                $roomName = $log->room !== null ? $log->room->room_name : '-';
+                $purposeName = $log->purpose !== null ? $log->purpose->purpose_name : ($log->purpose_text ?? '');
                 $methodLabel = $this->formatEntryMethod($log->entry_method);
                 $methodClass = match ($log->entry_method) {
                     'google_form' => 'badge-gform',
@@ -481,13 +501,13 @@ class GuestLogController extends Controller
                 echo '<tr>';
                 echo '<td class="text-center">'.$no++.'</td>';
                 echo '<td class="text-format">'.($log->log_code ?? '#'.$log->id).'</td>';
-                echo '<td class="text-center '.$roomColor.'">'.($log->room?->room_name ?? '-').'</td>';
+                echo '<td class="text-center '.$roomColor.'">'.htmlspecialchars($roomName).'</td>';
                 echo '<td class="text-left" style="font-weight: 600;">'.htmlspecialchars($log->visitor_name).'</td>';
                 echo '<td class="text-format">'.($log->member_number ? htmlspecialchars($log->member_number) : 'Non-Anggota').'</td>';
                 echo '<td class="text-format">'.($log->phone_number ? htmlspecialchars($log->phone_number) : '-').'</td>';
                 echo '<td class="text-center">'.$log->category.'</td>';
                 echo '<td class="text-left">'.htmlspecialchars($log->institution_or_district).'</td>';
-                echo '<td class="text-left">'.htmlspecialchars($log->purpose?->purpose_name ?? $log->purpose_text).'</td>';
+                echo '<td class="text-left">'.htmlspecialchars($purposeName).'</td>';
                 echo '<td class="text-center">'.$checkInDisplay.'</td>';
                 echo '<td class="text-center">'.$checkOutDisplay.'</td>';
                 echo '<td class="text-center '.$methodClass.'">'.$methodLabel.'</td>';
@@ -545,6 +565,11 @@ class GuestLogController extends Controller
 
         return response()->stream(function () {
             $handle = fopen('php://output', 'w');
+
+            if ($handle === false) {
+                throw new RuntimeException('Gagal membuka stream output untuk ekspor CSV.');
+            }
+
             fprintf($handle, chr(0xEF).chr(0xBB).chr(0xBF));
 
             fputcsv($handle, [
@@ -570,13 +595,13 @@ class GuestLogController extends Controller
                         fputcsv($handle, [
                             $no++,
                             $log->log_code ?? '#'.$log->id,
-                            $log->room?->room_name ?? '-',
+                            $log->room !== null ? $log->room->room_name : '-',
                             $log->visitor_name,
                             $log->member_number ? "'".$log->member_number : 'Non-Anggota',
                             $log->phone_number ? "'".$log->phone_number : '-',
                             $log->category,
                             $log->institution_or_district,
-                            $log->purpose?->purpose_name ?? $log->purpose_text,
+                            $log->purpose !== null ? $log->purpose->purpose_name : ($log->purpose_text ?? ''),
                             $log->check_in_at ? Carbon::parse($log->check_in_at)->format('d/m/Y H:i') : '-',
                             $log->check_out_at ? Carbon::parse($log->check_out_at)->format('d/m/Y H:i') : 'Aktif di Ruangan',
                             $this->formatEntryMethod($log->entry_method),

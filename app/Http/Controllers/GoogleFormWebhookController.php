@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use RuntimeException;
 
 class GoogleFormWebhookController extends Controller
 {
@@ -122,7 +123,9 @@ class GoogleFormWebhookController extends Controller
         $result = $this->performSheetSync($inputUrl, $csvText, $resetCutoff);
 
         if (! $result['success']) {
-            return back()->with('error', $result['message']);
+            return back()
+                ->with('error', $result['message'])
+                ->withErrors(['sheet_csv_url' => $result['message']]);
         }
 
         return back()->with(
@@ -207,6 +210,19 @@ class GoogleFormWebhookController extends Controller
 
         // Parse CSV stream using fgetcsv for proper RFC 4180 compliance
         $stream = fopen('php://memory', 'r+');
+
+        if ($stream === false) {
+            return [
+                'success' => false,
+                'imported_count' => 0,
+                'skipped_count' => 0,
+                'new_logs' => [],
+                'updated_logs' => [],
+                'total_all' => GuestLog::count(),
+                'message' => 'Gagal membuka stream memori untuk membaca data CSV.',
+            ];
+        }
+
         fwrite($stream, $csvContent);
         rewind($stream);
 
@@ -342,7 +358,7 @@ class GoogleFormWebhookController extends Controller
             // 1. Google Visualization CSV export (best for shared/published sheets)
             $candidates[] = "https://docs.google.com/spreadsheets/d/{$sheetId}/gviz/tq?tqx=out:csv".$gidParam;
             // 2. Direct export URL
-            $candidates[] = "https://docs.google.com/spreadsheets/d/{$sheetId}/export?format=csv".($gid !== null ? "?gid={$gid}" : '');
+            $candidates[] = "https://docs.google.com/spreadsheets/d/{$sheetId}/export?format=csv".($gid !== null ? "&gid={$gid}" : '');
             // 3. Published web CSV export
             $candidates[] = "https://docs.google.com/spreadsheets/d/{$sheetId}/pub?output=csv".$gidParam;
         }
@@ -545,6 +561,10 @@ class GoogleFormWebhookController extends Controller
             $room = Room::first();
         }
 
+        if (! $room) {
+            throw new RuntimeException('Ruangan tujuan belum tersedia di database. Jalankan seeder terlebih dahulu.');
+        }
+
         $matchedPurpose = VisitPurpose::where('room_id', $room->id)
             ->where('purpose_name', $data['purpose'])
             ->first();
@@ -593,7 +613,7 @@ class GoogleFormWebhookController extends Controller
             'phone_number' => $guestLog->phone_number,
             'category' => $guestLog->category,
             'institution_or_district' => $guestLog->institution_or_district,
-            'purpose' => $guestLog->purpose?->purpose_name ?? $guestLog->purpose_text,
+            'purpose' => $guestLog->purpose !== null ? $guestLog->purpose->purpose_name : $guestLog->purpose_text,
             'check_in' => $guestLog->check_in_at ? Carbon::parse($guestLog->check_in_at)->timezone('Asia/Jakarta')->format('H:i') : null,
             'check_in_full' => $guestLog->check_in_at ? Carbon::parse($guestLog->check_in_at)->timezone('Asia/Jakarta')->translatedFormat('d M Y, H:i') : null,
             'check_out' => $guestLog->check_out_at ? Carbon::parse($guestLog->check_out_at)->timezone('Asia/Jakarta')->format('H:i') : null,

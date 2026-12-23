@@ -3,6 +3,7 @@
 use App\Http\Controllers\GoogleFormWebhookController;
 use App\Models\GuestLog;
 use App\Models\Room;
+use App\Models\VisitPurpose;
 use Illuminate\Support\Facades\Cache;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -297,4 +298,68 @@ test('google sheet sync ignores rows submitted prior to clear-all cutoff', funct
     expect($result['skipped_count'])->toBe(1);
     expect(GuestLog::where('visitor_name', 'Tamu Lama')->exists())->toBeFalse();
     expect(GuestLog::where('visitor_name', 'Tamu Baru')->exists())->toBeTrue();
+});
+
+test('visitor check-in is rejected with validation error when no room exists', function () {
+    $response = $this->post('/guest-logs', [
+        'room_slug' => 'referensi',
+        'visitor_name' => 'Budi Santoso',
+        'category' => 'Mahasiswa',
+        'institution_or_district' => 'Universitas Mandiri Subang',
+        'purpose' => 'Riset / Penyusunan Skripsi & Tesis',
+        'entry_method' => 'qr_scan',
+    ]);
+
+    $response->assertRedirect();
+    $response->assertSessionHasErrors([
+        'room_slug' => 'Ruangan tujuan belum tersedia. Hubungi petugas perpustakaan.',
+    ]);
+    $this->assertDatabaseCount('guest_logs', 0);
+});
+
+test('visitor check-in flashes last receipt through inertia', function () {
+    Room::firstOrCreate(
+        ['slug' => 'referensi'],
+        ['room_code' => 'REF-01', 'room_name' => 'Ruangan Referensi', 'is_active' => true]
+    );
+
+    $response = $this->followingRedirects()->post('/guest-logs', [
+        'room_slug' => 'referensi',
+        'visitor_name' => 'Budi Santoso',
+        'category' => 'Mahasiswa',
+        'institution_or_district' => 'Universitas Mandiri Subang',
+        'purpose' => 'Riset / Penyusunan Skripsi & Tesis',
+        'entry_method' => 'qr_scan',
+    ]);
+
+    $response->assertOk();
+    $response->assertInertia(fn (Assert $page) => $page
+        ->component('Welcome')
+        ->hasFlash('lastReceipt.name', 'Budi Santoso')
+        ->hasFlash('lastReceipt.room_name', 'Ruangan Referensi')
+        ->hasFlash('lastReceipt.log_code')
+    );
+});
+
+test('room, visit purpose, and guest log factories create records', function () {
+    $room = Room::factory()->create();
+    $purpose = VisitPurpose::factory()->for($room)->create();
+    $guestLog = GuestLog::factory()->for($room)->create();
+
+    expect($purpose->room_id)->toBe($room->id);
+    expect($guestLog->room_id)->toBe($room->id);
+    expect($guestLog->check_in_at)->not->toBeNull();
+
+    $this->assertDatabaseHas('rooms', [
+        'id' => $room->id,
+        'slug' => $room->slug,
+    ]);
+    $this->assertDatabaseHas('visit_purposes', [
+        'id' => $purpose->id,
+        'room_id' => $room->id,
+    ]);
+    $this->assertDatabaseHas('guest_logs', [
+        'id' => $guestLog->id,
+        'room_id' => $room->id,
+    ]);
 });

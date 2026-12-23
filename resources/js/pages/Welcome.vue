@@ -396,22 +396,6 @@ async function runAutoSync(showManualToast: boolean = false) {
                     }
                 }
             }
-            if (
-                data.success &&
-                data.updated_logs &&
-                data.updated_logs.length > 0
-            ) {
-                for (const updatedLog of data.updated_logs) {
-                    const idx = localGuestLogs.value.findIndex(
-                        (l) =>
-                            l.id === updatedLog.id ||
-                            l.log_code === updatedLog.log_code,
-                    );
-                    if (idx !== -1) {
-                        localGuestLogs.value[idx] = updatedLog;
-                    }
-                }
-            }
             if (data.success && data.new_logs && data.new_logs.length > 0) {
                 for (const newLog of data.new_logs) {
                     if (
@@ -429,7 +413,18 @@ async function runAutoSync(showManualToast: boolean = false) {
                     `Data Otomatis Masuk! Tanggapan Google Form baru atas nama "${first.visitor_name}" (${first.room_name}) telah dicatat di Data Log.`,
                     'success',
                 );
-                router.reload({ only: ['kpi', 'analytics'] });
+                router.reload({
+                    only: [
+                        'kpi',
+                        'guestLogs',
+                        'hourlyLabels',
+                        'hourlyRef',
+                        'hourlyTik',
+                        'categoryStats',
+                        'topPurposes',
+                        'topInstitutions',
+                    ],
+                });
             } else if (showManualToast) {
                 showToast(
                     data.message ||
@@ -699,6 +694,13 @@ function submitSyncSheet() {
         onSuccess: () => {
             showToast('Sinkronisasi data Google Sheet selesai!', 'success');
         },
+        onError: () => {
+            showToast(
+                syncSheetForm.errors.sheet_csv_url ||
+                    'Sinkronisasi data Google Sheet gagal. Periksa kembali URL/CSV.',
+                'error',
+            );
+        },
     });
 }
 
@@ -912,12 +914,12 @@ function submitPortalCheckin() {
     portalForm.post('/guest-logs', {
         preserveScroll: true,
         onSuccess: (page) => {
-            const receipt = (page.props as any).flash?.lastReceipt;
+            const receipt = (page as any).flash?.lastReceipt;
             if (receipt) {
                 latestReceipt.value = receipt;
             } else {
                 latestReceipt.value = {
-                    log_code: `SUB-2026-${String(props.guestLogs.length + 1).padStart(3, '0')}`,
+                    log_code: `SUB-${new Date().getFullYear()}-${String(props.guestLogs.length + 1).padStart(3, '0')}`,
                     name: portalForm.visitor_name,
                     room_name:
                         selectedRoomSlug.value === 'referensi'
@@ -945,6 +947,14 @@ function submitPortalCheckin() {
                 'institution_or_district',
             );
         },
+        onError: () => {
+            const firstError = Object.values(portalForm.errors)[0];
+            showToast(
+                firstError ||
+                    'Gagal menyimpan data kunjungan. Periksa kembali isian Anda.',
+                'error',
+            );
+        },
     });
 }
 
@@ -959,6 +969,14 @@ function submitManualEntry() {
             );
             showManualModal.value = false;
             manualForm.reset();
+        },
+        onError: () => {
+            const firstError = Object.values(manualForm.errors)[0];
+            showToast(
+                firstError ||
+                    'Gagal menambahkan data tamu manual. Periksa kembali isian Anda.',
+                'error',
+            );
         },
     });
 }
@@ -1591,14 +1609,9 @@ onMounted(() => {
         });
     }
 
-    // Auto-sync polling every 12 seconds for real-time Google Form responses
+    // Auto-sync polling every 12 seconds for real-time Google Form responses (admin portal only)
     autoSyncInterval = setInterval(() => {
-        if (
-            autoSyncEnabled.value &&
-            (currentMode.value === 'admin' ||
-                adminTab.value === 'logs' ||
-                adminTab.value === 'dashboard')
-        ) {
+        if (autoSyncEnabled.value && currentMode.value === 'admin') {
             runAutoSync(false);
         }
     }, 12000);
@@ -1644,7 +1657,7 @@ onUnmounted(() => {
         >
             <!-- Pita Garis Warna Subang Jawara Jaya di Atas Navbar -->
             <div
-                class="h-1 w-full bg-gradient-to-r from-lime-400 via-emerald-500 to-rose-600"
+                class="h-1 w-full bg-gradient-to-r from-emerald-400 via-teal-500 to-blue-600"
             ></div>
 
             <div
@@ -1659,7 +1672,7 @@ onUnmounted(() => {
                         title="SIM-TAMU QR Perpusda Subang - Kembali ke Beranda"
                     >
                         <div
-                            class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/10 p-1.5 shadow-md ring-1 ring-white/20 backdrop-blur-md transition-all duration-300 group-hover:scale-105 group-hover:bg-white/15 group-hover:ring-lime-400/50"
+                            class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/10 p-1.5 shadow-md ring-1 ring-white/20 backdrop-blur-md transition-all duration-300 group-hover:scale-105 group-hover:bg-white/15 group-hover:ring-emerald-400/50"
                         >
                             <img
                                 src="/images/logo-perpusda.png"
@@ -1670,7 +1683,7 @@ onUnmounted(() => {
                         <div class="min-w-0">
                             <div class="flex flex-wrap items-center gap-2">
                                 <span
-                                    class="font-display text-xs font-extrabold tracking-tight text-white transition-colors group-hover:text-lime-300 sm:text-sm md:text-base"
+                                    class="font-display text-xs font-extrabold tracking-tight text-white transition-colors group-hover:text-emerald-300 sm:text-sm md:text-base"
                                 >
                                     SIM-TAMU QR PERPUSDA SUBANG
                                 </span>
@@ -1705,9 +1718,9 @@ onUnmounted(() => {
                         <div
                             class="hidden h-9 items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-xs backdrop-blur-md sm:flex"
                         >
-                            <i class="fa-regular fa-clock text-lime-300"></i>
+                            <i class="fa-regular fa-clock text-emerald-300"></i>
                             <span
-                                class="font-mono font-bold tracking-wide text-lime-300"
+                                class="font-mono font-bold tracking-wide text-emerald-300"
                                 >{{ liveTime || '09:41:00 WIB' }}</span
                             >
                             <span class="hidden text-slate-300 xl:inline"
@@ -1722,11 +1735,11 @@ onUnmounted(() => {
                                 <button
                                     type="button"
                                     @click="openAdminPortal"
-                                    class="group relative inline-flex h-9 items-center gap-2 rounded-full border border-amber-400/50 bg-gradient-to-r from-amber-500/20 via-orange-500/20 to-rose-500/20 pr-3.5 pl-2 text-xs font-bold text-amber-200 shadow-md shadow-amber-950/40 backdrop-blur-md transition-all duration-300 hover:scale-[1.03] hover:border-amber-300 hover:bg-amber-500/30 hover:text-white hover:shadow-amber-500/25 active:scale-95 sm:h-10 sm:px-4"
+                                    class="group relative inline-flex h-9 items-center gap-2 rounded-full border border-emerald-400/45 bg-gradient-to-r from-emerald-500/20 via-teal-500/20 to-blue-500/20 pr-3.5 pl-2 text-xs font-bold text-white shadow-md shadow-slate-950/40 backdrop-blur-md transition-all duration-300 hover:scale-[1.03] hover:border-emerald-300 hover:bg-emerald-500/30 hover:shadow-emerald-500/25 active:scale-95 sm:h-10 sm:px-4"
                                     title="Portal Khusus Pustakawan & Pengelola Perpusda"
                                 >
                                     <span
-                                        class="flex h-6 w-6 items-center justify-center rounded-full bg-amber-400/25 text-amber-300 ring-1 ring-amber-400/40 transition-colors group-hover:bg-amber-400 group-hover:text-slate-950"
+                                        class="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-400/25 text-emerald-300 ring-1 ring-emerald-400/40 transition-colors group-hover:bg-emerald-400 group-hover:text-slate-950"
                                     >
                                         <i
                                             class="fa-solid fa-shield-halved text-[11px]"
@@ -1736,7 +1749,7 @@ onUnmounted(() => {
                                         >Portal Petugas</span
                                     >
                                     <i
-                                        class="fa-solid fa-arrow-right hidden text-[10px] text-amber-300/70 transition-transform group-hover:translate-x-0.5 group-hover:text-amber-200 sm:inline"
+                                        class="fa-solid fa-arrow-right hidden text-[10px] text-emerald-300/80 transition-transform group-hover:translate-x-0.5 group-hover:text-white sm:inline"
                                     ></i>
                                 </button>
                             </template>
@@ -1825,7 +1838,7 @@ onUnmounted(() => {
                             class="h-4.5 w-4.5 object-contain"
                         />
                         <span
-                            class="font-bold tracking-wide text-lime-300 uppercase"
+                            class="font-bold tracking-wide text-emerald-300 uppercase"
                             >Pemerintah Kabupaten Subang</span
                         >
                         <span class="text-white/40">•</span>
@@ -1844,7 +1857,7 @@ onUnmounted(() => {
                         >
                             Perpustakaan Daerah <br class="hidden sm:inline" />
                             <span
-                                class="bg-gradient-to-r from-lime-300 via-emerald-200 to-teal-300 bg-clip-text text-transparent"
+                                class="bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-300 bg-clip-text text-transparent"
                             >
                                 Kabupaten Subang
                             </span>
@@ -1865,13 +1878,13 @@ onUnmounted(() => {
                         class="mx-auto grid max-w-4xl grid-cols-1 gap-3.5 pt-2 text-left sm:grid-cols-3"
                     >
                         <div
-                            class="rounded-2xl border border-white/20 bg-slate-900/65 p-4.5 shadow-xl backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:border-lime-400/50"
+                            class="rounded-2xl border border-white/20 bg-slate-900/65 p-4.5 shadow-xl backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:border-blue-400/50"
                         >
                             <div
-                                class="mb-2 flex items-center gap-2 text-xs font-bold text-lime-300"
+                                class="mb-2 flex items-center gap-2 text-xs font-bold text-blue-300"
                             >
                                 <div
-                                    class="flex h-8 w-8 items-center justify-center rounded-xl bg-lime-400/20 text-lime-300"
+                                    class="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-400/20 text-blue-300"
                                 >
                                     <i
                                         class="fa-solid fa-book-open-reader text-sm"
@@ -1905,13 +1918,13 @@ onUnmounted(() => {
                         </div>
 
                         <div
-                            class="rounded-2xl border border-white/20 bg-slate-900/65 p-4.5 shadow-xl backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:border-amber-400/50"
+                            class="rounded-2xl border border-white/20 bg-slate-900/65 p-4.5 shadow-xl backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:border-cyan-400/50"
                         >
                             <div
-                                class="mb-2 flex items-center gap-2 text-xs font-bold text-amber-300"
+                                class="mb-2 flex items-center gap-2 text-xs font-bold text-cyan-300"
                             >
                                 <div
-                                    class="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/20 text-amber-300"
+                                    class="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-400/20 text-cyan-300"
                                 >
                                     <i class="fa-solid fa-clock text-sm"></i>
                                 </div>
@@ -1971,11 +1984,11 @@ onUnmounted(() => {
                                 title="Buka Google Formulir Resmi Pemustaka"
                             >
                                 <i
-                                    class="fa-brands fa-google text-base text-lime-300 transition-transform group-hover:scale-110"
+                                    class="fa-brands fa-google text-base text-emerald-300 transition-transform group-hover:scale-110"
                                 ></i>
                                 <span>GOOGLE FORMULIR</span>
                                 <i
-                                    class="fa-solid fa-arrow-up-right-from-square text-[11px] text-lime-300/80"
+                                    class="fa-solid fa-arrow-up-right-from-square text-[11px] text-emerald-300/80"
                                 ></i>
                             </a>
                         </div>
@@ -1988,7 +2001,7 @@ onUnmounted(() => {
                                 class="flex items-center gap-1.5 px-2 text-[11px] font-semibold text-slate-300"
                             >
                                 <i
-                                    class="fa-solid fa-door-open text-lime-400"
+                                    class="fa-solid fa-door-open text-emerald-400"
                                 ></i>
                                 <span>Pilihan Ruangan:</span>
                             </span>
@@ -2031,7 +2044,7 @@ onUnmounted(() => {
                     </div>
 
                     <div
-                        class="font-display flex items-center gap-2 font-bold tracking-wider text-lime-300"
+                        class="font-display flex items-center gap-2 font-bold tracking-wider text-emerald-300"
                     >
                         <i class="fa-solid fa-landmark"></i>
                         <span>SUBANG JAWARA JAYA</span>
@@ -2075,7 +2088,7 @@ onUnmounted(() => {
                         @click="backToPortal"
                         class="inline-flex items-center gap-2 rounded-2xl border border-white/20 bg-slate-900/80 px-4 py-2.5 text-xs font-bold text-slate-200 shadow-lg backdrop-blur-md transition hover:border-white/40 hover:bg-slate-800 hover:text-white active:scale-95"
                     >
-                        <i class="fa-solid fa-arrow-left text-lime-400"></i>
+                        <i class="fa-solid fa-arrow-left text-emerald-400"></i>
                         <span>Kembali ke Halaman Awal</span>
                     </button>
 
@@ -2205,7 +2218,7 @@ onUnmounted(() => {
                                     class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs"
                                 >
                                     <i
-                                        class="fa-brands fa-google text-base text-lime-300"
+                                        class="fa-brands fa-google text-base text-white"
                                     ></i>
                                 </div>
                                 <div>
@@ -2230,7 +2243,7 @@ onUnmounted(() => {
                                 class="flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:from-emerald-700 hover:to-teal-800 active:scale-95 sm:w-auto"
                             >
                                 <i
-                                    class="fa-brands fa-google text-xs text-lime-300"
+                                    class="fa-brands fa-google text-xs text-emerald-100"
                                 ></i>
                                 <span
                                     >Buka Google Form ({{
@@ -2993,7 +3006,7 @@ onUnmounted(() => {
                                             class="fa-brands fa-google w-4 text-center text-sm"
                                             :class="
                                                 adminTab === 'gform'
-                                                    ? 'text-lime-300'
+                                                    ? 'text-white'
                                                     : 'text-emerald-600'
                                             "
                                         ></i>
@@ -3270,18 +3283,18 @@ onUnmounted(() => {
                         >
                             <div>
                                 <p
-                                    class="text-[11px] font-bold tracking-wider text-amber-600 uppercase"
+                                    class="text-[11px] font-bold tracking-wider text-amber-700 uppercase"
                                 >
                                     Sedang Di Ruangan
                                 </p>
                                 <div class="mt-1 flex items-baseline gap-2">
                                     <h3
-                                        class="text-3xl font-extrabold text-amber-900"
+                                        class="text-3xl font-extrabold text-amber-950"
                                     >
                                         {{ props.kpi?.active ?? 0 }}
                                     </h3>
                                     <span
-                                        class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600"
+                                        class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700"
                                     >
                                         <span
                                             class="h-2 w-2 animate-ping rounded-full bg-amber-500"
@@ -3294,7 +3307,7 @@ onUnmounted(() => {
                                 </p>
                             </div>
                             <div
-                                class="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-xl text-amber-600 shadow-inner"
+                                class="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-xl text-amber-700 shadow-inner"
                             >
                                 <i class="fa-solid fa-user-clock"></i>
                             </div>
@@ -3387,7 +3400,7 @@ onUnmounted(() => {
                             class="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
                         >
                             <div
-                                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-lime-100 text-lime-800"
+                                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700"
                             >
                                 <i class="fa-solid fa-door-open text-base"></i>
                             </div>
@@ -4658,7 +4671,12 @@ onUnmounted(() => {
                                     title="Gunakan Google Form resmi pemustaka"
                                 >
                                     <i
-                                        class="fa-brands fa-google text-[11px] text-lime-300"
+                                        class="fa-brands fa-google text-[11px]"
+                                        :class="
+                                            qrTargetMode === 'gform'
+                                                ? 'text-white'
+                                                : 'text-emerald-600'
+                                        "
                                     ></i>
                                     <span>Google Form (forms.gle)</span>
                                 </button>
@@ -4752,7 +4770,7 @@ onUnmounted(() => {
                                         class="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-2xs"
                                     >
                                         <i
-                                            class="fa-brands fa-google text-xs text-lime-300"
+                                            class="fa-brands fa-google text-xs text-white"
                                         ></i>
                                     </div>
                                     <div>
